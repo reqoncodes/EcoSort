@@ -1,0 +1,19 @@
+# Python virtual environments & caches
+tfjs-env/
+.venv/
+venv/
+__pycache__/
+*.pyc
+
+# Large raw datasets, scratch archives & intermediate training exports
+dataset/
+models/
+*.zip
+ecosort-ui/model/ecosort_tfjs_model*/
+
+# OS & editor files
+.DS_Store
+Thumbs.db
+desktop.ini
+.vscode/
+.idea/

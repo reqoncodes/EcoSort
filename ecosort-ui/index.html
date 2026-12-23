@@ -1,0 +1,196 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>EcoSort AIoT</title>
+  <link rel="stylesheet" href="./styles.css?v=15" />
+  <script src="https://unpkg.com/mqtt/dist/mqtt.min.js" defer></script>
+  <script src="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs@4.22.0/dist/tf.min.js" defer></script>
+  <script src="https://cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js" defer></script>
+  <script src="./app.js?v=15" defer></script>
+</head>
+<body>
+  <div class="app">
+    <header class="header">
+      <div class="header-top">
+        <div class="brand">
+          <span class="brand-dot" aria-hidden="true"></span>
+          <h1>EcoSort AIoT</h1>
+        </div>
+        <div class="header-actions">
+          <button id="btnEnableAlerts" class="status-pill alert-pill" type="button" title="Enable audio buzz and system notifications">
+            <span class="status-indicator"></span>
+            <span id="alertsText">Alerts: Enable</span>
+          </button>
+          <div id="mqttStatus" class="status-pill status-connecting" title="wss://broker.hivemq.com:8884/mqtt">
+            <span class="status-indicator"></span>
+            <span id="mqttText">MQTT: Connecting...</span>
+          </div>
+        </div>
+      </div>
+
+      <nav class="tabs" role="tablist" aria-label="Operating Mode">
+        <button id="tabBtnScanner" class="tab-btn active" role="tab" aria-selected="true" data-tab="scanner">
+          Scanner
+        </button>
+        <button id="tabBtnDataset" class="tab-btn" role="tab" aria-selected="false" data-tab="dataset">
+          Dataset
+        </button>
+      </nav>
+    </header>
+
+    <main class="main">
+      <div id="binAlertBanner" class="alert-banner hidden" role="alert" aria-live="polite">
+        <div class="alert-content">
+          <span class="alert-dot" aria-hidden="true"></span>
+          <span id="binAlertText" class="alert-text"></span>
+        </div>
+        <button id="btnDismissAlert" class="alert-dismiss" type="button" aria-label="Dismiss alert">
+          Dismiss
+        </button>
+      </div>
+
+      <section class="card camera-card">
+        <div class="camera-wrap">
+          <video id="cam" autoplay playsinline muted></video>
+          <canvas id="espOverlay" class="esp-overlay" aria-hidden="true"></canvas>
+          <div id="camOverlay" class="cam-overlay hidden">
+            <p id="camMessage">Initializing camera...</p>
+          </div>
+        </div>
+        <canvas id="snapCanvas" width="224" height="224" hidden></canvas>
+      </section>
+
+      <!-- Scanner Tab -->
+      <section id="panelScanner" class="tab-panel active" role="tabpanel" aria-labelledby="tabBtnScanner">
+        <div class="card prediction-card">
+          <div class="card-header">
+            <span class="card-title">Live Classification (96×96 ROI)</span>
+            <div class="pred-header-right">
+              <span class="meta-tag">Conf 0.75 · Margin 0.20 · Hold 2.0s · Servo 3.0s</span>
+              <button id="btnToggleAutoSort" class="score-toggle-btn toggle-active" type="button" aria-pressed="true">
+                Auto-Sort: On
+              </button>
+              <button id="btnToggleScores" class="score-toggle-btn" type="button" aria-expanded="true">
+                Scores: On
+              </button>
+            </div>
+          </div>
+          <div id="predLabel" class="pred-label">Checking Model...</div>
+          <div id="predSub" class="pred-sub">Looking for ./model/model.json</div>
+
+          <div id="confirmBanner" class="confirm-banner hidden" role="status" aria-live="polite">
+            <div class="confirm-banner-top">
+              <strong id="confirmTitle" class="confirm-title">HOLDING: RECYCLABLE (0.0s / 2.0s)</strong>
+              <span id="confirmMeta" class="confirm-meta">Hold steady 2.0s</span>
+            </div>
+            <div class="confirm-progress-track">
+              <div id="confirmProgressFill" class="confirm-progress-fill"></div>
+            </div>
+          </div>
+
+          <div id="dispatchBar" class="dispatch-bar">
+            <span id="dispatchBadge" class="dispatch-badge badge-armed">AUTO ARMED</span>
+            <span id="dispatchLog" class="dispatch-log">Waiting for item in 96×96 scanner box</span>
+          </div>
+
+          <div id="rawScoresPanel" class="raw-scores">
+            <div class="raw-score-row">
+              <span class="raw-score-name">0 · background</span>
+              <div class="raw-score-track">
+                <div id="rawBgBar" class="raw-score-fill fill-bg"></div>
+              </div>
+              <span id="rawBgPct" class="raw-score-pct">0.0%</span>
+            </div>
+            <div class="raw-score-row">
+              <span class="raw-score-name">1 · non_recyclable</span>
+              <div class="raw-score-track">
+                <div id="rawNonRecBar" class="raw-score-fill fill-nonrec"></div>
+              </div>
+              <span id="rawNonRecPct" class="raw-score-pct">0.0%</span>
+            </div>
+            <div class="raw-score-row">
+              <span class="raw-score-name">2 · recyclable</span>
+              <div class="raw-score-track">
+                <div id="rawRecBar" class="raw-score-fill fill-rec"></div>
+              </div>
+              <span id="rawRecPct" class="raw-score-pct">0.0%</span>
+            </div>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-header">
+            <span class="card-title">Manual Sort</span>
+            <span class="meta-tag">ecosort/iligan-group1/sort</span>
+          </div>
+          <div class="btn-grid">
+            <button id="btnRecyclable" class="btn btn-accent" type="button">RECYCLABLE</button>
+            <button id="btnNonRecyclable" class="btn btn-secondary" type="button">NON_RECYCLABLE</button>
+          </div>
+        </div>
+
+        <div class="bin-grid">
+          <div id="bin1Card" class="card bin-card bin-ok">
+            <div class="bin-name">Bin 1</div>
+            <div id="bin1Status" class="bin-state">BIN1_OK</div>
+          </div>
+          <div id="bin2Card" class="card bin-card bin-ok">
+            <div class="bin-name">Bin 2</div>
+            <div id="bin2Status" class="bin-state">BIN2_OK</div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Dataset Tab -->
+      <section id="panelDataset" class="tab-panel" role="tabpanel" aria-labelledby="tabBtnDataset" hidden>
+        <div class="card">
+          <div class="card-header">
+            <span class="card-title">Capture Training Sample</span>
+            <span class="meta-tag">224×224 JPEG</span>
+          </div>
+
+          <div class="field-group">
+            <label class="field-label" for="labelSelect">Class Label</label>
+            <select id="labelSelect" class="select-input">
+              <option value="recyclable">recyclable</option>
+              <option value="non_recyclable">non_recyclable</option>
+              <option value="background">background</option>
+            </select>
+          </div>
+
+          <button id="btnCapture" class="btn btn-accent btn-full" type="button">Capture Photo</button>
+        </div>
+
+        <div class="card">
+          <div class="card-header">
+            <span class="card-title">Captured Counts</span>
+            <span id="totalCount" class="meta-tag">0 total</span>
+          </div>
+
+          <div class="count-grid">
+            <div class="count-box">
+              <span class="count-label">recyclable</span>
+              <strong id="countRecyclable" class="count-value">0</strong>
+            </div>
+            <div class="count-box">
+              <span class="count-label">non_recyclable</span>
+              <strong id="countNonRecyclable" class="count-value">0</strong>
+            </div>
+            <div class="count-box">
+              <span class="count-label">background</span>
+              <strong id="countBackground" class="count-value">0</strong>
+            </div>
+          </div>
+
+          <div class="btn-grid">
+            <button id="btnClear" class="btn btn-danger" type="button" disabled>Clear</button>
+            <button id="btnExport" class="btn btn-accent" type="button" disabled>Export ZIP</button>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+</body>
+</html>
